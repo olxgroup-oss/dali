@@ -122,6 +122,16 @@ async fn test_get_encoded_heic() {
 }
 
 #[tokio::test]
+async fn test_get_encoded_avif() {
+    let result = utils::make_request(
+        utils::RequestParametersBuilder::new("img-test").with_format(utils::ImageFormat::Avif),
+    )
+    .await
+    .expect("Unable to download file");
+    utils::assert_result(&result[..], "raw.avif");
+}
+
+#[tokio::test]
 async fn test_get_encoded_webp_bad_quality() {
     let result = utils::make_request(
         utils::RequestParametersBuilder::new("img-test")

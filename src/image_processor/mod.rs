@@ -150,6 +150,16 @@ pub fn process_image(
             };
             ops::heifsave_buffer_with_opts(&final_image, &options)
         }
+        ImageFormat::Avif => {
+            let options = ops::HeifsaveBufferOptions {
+                q: quality,
+                keep: ops::ForeignKeep::None,
+                compression: ops::ForeignHeifCompression::Av1,
+                effort: 2,
+                ..ops::HeifsaveBufferOptions::default()
+            };
+            ops::heifsave_buffer_with_opts(&final_image, &options)
+        }
     }
 }
 

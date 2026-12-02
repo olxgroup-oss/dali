@@ -54,6 +54,7 @@ pub enum ImageFormat {
     Jpeg,
     Webp,
     Heic,
+    Avif,
 }
 
 impl RequestParametersBuilder {
@@ -244,6 +245,7 @@ impl fmt::Display for ImageFormat {
             ImageFormat::Jpeg => "Jpeg",
             ImageFormat::Webp => "Webp",
             ImageFormat::Heic => "Heic",
+            ImageFormat::Avif => "Avif",
         };
         write!(f, "{}", as_str)
     }

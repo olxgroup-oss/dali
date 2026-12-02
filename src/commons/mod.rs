@@ -85,6 +85,7 @@ pub enum ImageFormat {
     Jpeg,
     Webp,
     Heic,
+    Avif,
 }
 
 fn default_quality() -> i32 {
@@ -113,6 +114,7 @@ impl fmt::Display for ImageFormat {
             ImageFormat::Png => "png",
             ImageFormat::Webp => "webp",
             ImageFormat::Heic => "heic",
+            ImageFormat::Avif => "avif",
         };
         write!(f, "{}", as_str)
     }
