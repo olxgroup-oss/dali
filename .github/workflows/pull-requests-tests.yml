@@ -43,8 +43,7 @@ jobs:
         with:
           args: docker restart backend
       - name: Install build dependencies
-        run: apk add --update --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main
-          --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community
+        run: apk add --update --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.23/main
           build-base=0.5-r4
           clang18=18.1.8-r10
           clang16-libclang=16.0.6-r11
