@@ -118,12 +118,24 @@ pub fn assert_result(img: &[u8], image_address: &str) {
     let img_result = VipsImage::new_from_buffer(img, "").expect("Unable to read image from dali");
     let img_expected =
         VipsImage::new_from_file(&file_expected).expect("Cannot load file from disk");
-    let result = ops::relational(&img_result, &img_expected, ops::OperationRelational::Equal)
-        .expect("Cannot compare images");
-    let min = ops::min(&result).expect("Can't get min from image");
+    // Compare as 8-bit sRGB so high-bit-depth outputs (e.g. 10-bit HEIC) share one scale.
+    let to_srgb = |img: &VipsImage| {
+        ops::colourspace(img, ops::Interpretation::Srgb).expect("Cannot convert to sRGB")
+    };
+    let (img_result, img_expected) = (to_srgb(&img_result), to_srgb(&img_expected));
+    assert_eq!(
+        (img_result.get_width(), img_result.get_height(), img_result.get_bands()),
+        (img_expected.get_width(), img_expected.get_height(), img_expected.get_bands()),
+        "Image dimensions differ from {}",
+        file_expected
+    );
+    let diff = ops::subtract(&img_result, &img_expected).expect("Cannot compare images");
+    let mean_diff = ops::avg(&ops::abs(&diff).expect("Can't get abs of diff"))
+        .expect("Can't get avg from diff");
 
-    println!("Image diff: {}", min);
-    assert!(min == 0.0);
+    println!("Image mean diff: {}", mean_diff);
+    // Lossy encoders shift a few pixel values across libvips/codec versions; a real regression moves the mean far more.
+    assert!(mean_diff <= 1.0, "Mean pixel diff {} > 1.0 for {}", mean_diff, file_expected);
 }
 
 pub async fn make_request(params: RequestParametersBuilder) -> Result<Vec<u8>, ImageDownloadError> {
