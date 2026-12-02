@@ -227,6 +227,10 @@ fn log_size_metrics(format: &ImageFormat, input_size: usize, response_length: us
             INPUT_SIZE.heic.observe(input_size as f64);
             OUTPUT_SIZE.heic.observe(response_length as f64);
         }
+        ImageFormat::Avif => {
+            INPUT_SIZE.avif.observe(input_size as f64);
+            OUTPUT_SIZE.avif.observe(response_length as f64);
+        }
         ImageFormat::Webp => {
             INPUT_SIZE.webp.observe(input_size as f64);
             OUTPUT_SIZE.webp.observe(response_length as f64);

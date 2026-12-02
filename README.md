@@ -6,7 +6,7 @@ dali (named after the great painter Salvador Dali) is a service which performs i
 The application supports:
 
 * Retrieving source images from an HTTP URL
-* Encoding images to PNG, JPEG, WEBP or HEIC
+* Encoding images to PNG, JPEG, WEBP, HEIC or AVIF
 * Resizing an image
 * Rotating an image
 * Apply a watermark image to an image
@@ -115,7 +115,7 @@ Fetches and processes an image file. The only mandatory parameter is the `image_
 | Parameter | Description |
 |-----------------|-------------|
 | `image_address` | The address for the Image. Should be a HTTP, HTTPS or HTTP valid URI. |
-| `format` | desired image format. Possible values are `Jpeg`, `Png`, `Heic` and `Webp`. Defaults to Jpeg |
+| `format` | desired image format. Possible values are `Jpeg`, `Png`, `Heic`, `Webp` and `Avif`. Defaults to Jpeg |
 | `quality` | desired quality for the image. For Jpeg, it goes from 0 to 100 (defaults to 75) |
 | `size[width]` | desired width for the image. Images won't get upscaled or have their aspect ratio changed by variations on parameters for width and height. |
 | `size[height]` | desired height for the image. Images won't get upscaled or have their aspect ratio changed by variations on parameters for width and height. |

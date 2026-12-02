@@ -29,6 +29,7 @@ make_static_metric! {
             png,
             webp,
             heic,
+            avif,
         }
     }
     pub struct OutputSize: Histogram {
@@ -37,6 +38,7 @@ make_static_metric! {
             png,
             webp,
             heic,
+            avif,
         }
     }
 }

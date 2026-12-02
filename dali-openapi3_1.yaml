@@ -5,7 +5,7 @@ info:
     Dali (named after the great painter Salvador Dali) is a service which performs image transformations. The application supports:
 
     Retrieving source images from either an HTTP URL or an S3 bucket.
-    Encoding images to PNG, JPEG, WEBP or HEIC
+    Encoding images to PNG, JPEG, WEBP, HEIC or AVIF
     Resizing an image
     Rotating an image
     Apply a watermark image to an image
