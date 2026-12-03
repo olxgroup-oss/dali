@@ -1,3 +1,10 @@
+## [2.7.6](https://github.com/olxgroup-oss/dali/compare/v2.7.5...v2.7.6) (2026-12-03)
+
+
+### Bug Fixes
+
+* **docker:** bump stale alpine package pins ([#138](https://github.com/olxgroup-oss/dali/issues/138)) ([9199663](https://github.com/olxgroup-oss/dali/commit/91996638edcf617178f71154c3b4673519d0743a))
+
 ## [2.7.5](https://github.com/olxgroup-oss/dali/compare/v2.7.4...v2.7.5) (2026-10-07)
 
 
