@@ -43,7 +43,7 @@ jobs:
         with:
           args: docker restart backend
       - name: Install build dependencies
-        run: apk add --update --upgrade --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main
+        run: apk add --update --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main
           build-base=0.5-r4
           clang18=18.1.8-r10 	
           clang16-libclang=16.0.6-r11
@@ -60,7 +60,7 @@ jobs:
           libpng-dev=1.6.59-r0
           librsvg-dev=2.62.3-r0
           libwebp-dev=1.6.0-r0
-          openssl-dev=3.5.9-r1
+          openssl-dev=3.5.10-r0
           orc-dev=0.4.41-r0
           pkgconf=2.5.1-r0
           tiff-dev=4.7.2-r0

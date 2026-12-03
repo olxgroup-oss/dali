@@ -4,7 +4,7 @@
 FROM rust:1.98.1-alpine3.24 AS build
 
 WORKDIR /usr/src/dali
-RUN apk add --update --upgrade --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
+RUN apk add --update --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
     --repository https://dl-cdn.alpinelinux.org/alpine/v3.24/community \
     build-base=0.5-r4 \
     clang18=18.1.8-r10 \
@@ -23,7 +23,7 @@ RUN apk add --update --upgrade --no-cache --repository https://dl-cdn.alpinelinu
     libpng-dev=1.6.59-r0 \
     librsvg-dev=2.62.3-r0 \
     libwebp-dev=1.6.0-r0 \
-    openssl-dev=3.5.9-r1 \
+    openssl-dev=3.5.10-r0 \
     orc-dev=0.4.41-r0 \
     pkgconf=2.5.1-r0 \
     tiff-dev=4.7.2-r0 \
@@ -56,7 +56,7 @@ ENV GI_TYPELIB_PATH=/usr/lib/girepository-1.0
 # libvips binaries are included in the ldconfig cache.
 COPY --from=build /usr/local/lib /usr/local/lib
 
-RUN apk add --update --upgrade --no-cache \
+RUN apk add --update --no-cache \
     --repository=https://dl-cdn.alpinelinux.org/alpine/v3.24/main \
     --repository=https://dl-cdn.alpinelinux.org/alpine/v3.24/community \
       expat=2.11.0-r0 \
@@ -79,7 +79,7 @@ RUN apk add --update --upgrade --no-cache \
       libwebp=1.6.0-r0 \
       libwebpdemux=1.6.0-r0 \
       libwebpmux=1.6.0-r0 \
-      openssl=3.5.9-r1 \
+      openssl=3.5.10-r0 \
       orc=0.4.41-r0 \
       libhwy=1.3.0-r0 \
       tiff=4.7.2-r0
