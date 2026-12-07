@@ -187,8 +187,11 @@ pub mod client {
                     .as_ref()
                     .err()
                     .map(ImageProcessingError::otel_error_type);
-                let error_message = result.as_ref().err().map(ToString::to_string);
-                open_telemetry::finish_client_span(&fetch_context, error_type, error_message);
+                let status_description = result
+                    .as_ref()
+                    .err()
+                    .map(ImageProcessingError::otel_status_description);
+                open_telemetry::finish_client_span(&fetch_context, error_type, status_description);
             }
 
             result

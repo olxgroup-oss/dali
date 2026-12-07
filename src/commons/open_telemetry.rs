@@ -318,13 +318,15 @@ pub fn start_client_span(name: String, attributes: Vec<KeyValue>) -> Context {
 pub fn finish_client_span(
     context: &Context,
     error_type: Option<String>,
-    error_message: Option<String>,
+    // Must not contain request-derived data such as URIs or object keys: use
+    // `ImageProcessingError::otel_status_description`, never the error's `Display` output.
+    status_description: Option<String>,
 ) {
     let span = context.span();
     if let Some(error_type) = error_type {
         span.set_attribute(KeyValue::new("error.type", error_type));
         span.set_status(Status::error(
-            error_message.unwrap_or_else(|| "client operation failed".to_owned()),
+            status_description.unwrap_or_else(|| "client operation failed".to_owned()),
         ));
     }
     span.end();
