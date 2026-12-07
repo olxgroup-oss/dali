@@ -9,9 +9,9 @@ use axum::http::HeaderValue;
 use axum::http::{HeaderMap, HeaderName};
 use log::warn;
 use opentelemetry::metrics::{Histogram, MeterProvider};
-#[cfg(feature = "reqwest")]
-use opentelemetry::propagation::Injector;
 use opentelemetry::propagation::{Extractor, TextMapCompositePropagator};
+#[cfg(feature = "reqwest")]
+use opentelemetry::propagation::{Injector, TextMapPropagator};
 use opentelemetry::trace::{SpanKind, Status, TraceContextExt, Tracer, TracerProvider};
 use opentelemetry::{global, Context, Key, KeyValue};
 use opentelemetry_otlp::WithExportConfig;
@@ -261,11 +261,15 @@ pub fn extract_http_context(headers: &HeaderMap) -> Context {
     })
 }
 
+/// Injects only W3C Trace Context (`traceparent`/`tracestate`) into outbound image requests.
+///
+/// Image hosts are arbitrary third parties chosen by the caller, so incoming Baggage, which can
+/// carry user IDs, tenant info or any other caller-supplied data, is deliberately not forwarded
+/// (see the privacy considerations of the W3C Baggage spec). Baggage is still extracted from
+/// incoming requests by the global propagator.
 #[cfg(feature = "reqwest")]
 pub fn inject_http_context(context: &Context, headers: &mut HeaderMap) {
-    global::get_text_map_propagator(|propagator| {
-        propagator.inject_context(context, &mut HeaderInjector(headers));
-    });
+    TraceContextPropagator::new().inject_context(context, &mut HeaderInjector(headers));
 }
 
 pub fn start_http_server_span(
@@ -494,6 +498,33 @@ mod tests {
         assert_eq!(parts[1], TRACE_ID);
         assert_ne!(parts[2], SPAN_ID);
         assert_eq!(parts[3], "01");
+    }
+
+    #[test]
+    #[cfg(feature = "reqwest")]
+    fn does_not_forward_incoming_baggage_to_outbound_requests() {
+        use opentelemetry::baggage::BaggageExt;
+
+        install_propagators();
+        let mut incoming = HeaderMap::new();
+        incoming.insert("traceparent", HeaderValue::from_static(TRACEPARENT));
+        incoming.insert(
+            "baggage",
+            HeaderValue::from_static("user.id=42,tenant=acme"),
+        );
+
+        let context = extract_http_context(&incoming);
+        assert_eq!(
+            context.baggage().get("user.id").map(|value| value.as_str()),
+            Some("42"),
+            "incoming baggage should still be extracted"
+        );
+
+        let mut outgoing = HeaderMap::new();
+        inject_http_context(&context, &mut outgoing);
+
+        assert!(outgoing.contains_key("traceparent"));
+        assert!(!outgoing.contains_key("baggage"));
     }
 
     #[test]

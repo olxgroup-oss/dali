@@ -62,8 +62,8 @@ cargo run --features opentelemetry
 ```
 
 The instrumented build extracts W3C Trace Context and Baggage from incoming
-requests, propagates context to outbound HTTP image requests, and flushes
-telemetry during graceful shutdown.
+requests, propagates only W3C Trace Context (never Baggage) to outbound HTTP
+image requests, and flushes telemetry during graceful shutdown.
 
 _Note: if you're building the application on a `linux musl` system, you'll need to set this env variable: `RUSTFLAGS='-C target-feature=-crt-static'`_
 _if it fails to compile because of the linker, try to add the result of `pkg-config --libs vips` to `RUSTFLAGS=` env variable`_
