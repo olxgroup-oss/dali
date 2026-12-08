@@ -1,3 +1,10 @@
+# [2.8.0](https://github.com/olxgroup-oss/dali/compare/v2.7.6...v2.8.0) (2026-12-08)
+
+
+### Features
+
+* **otel:** harden tracing and metrics ([#136](https://github.com/olxgroup-oss/dali/issues/136)) ([1c0de44](https://github.com/olxgroup-oss/dali/commit/1c0de445976d450ac991e83a78a31fb57c845c0f))
+
 ## [2.7.6](https://github.com/olxgroup-oss/dali/compare/v2.7.5...v2.7.6) (2026-12-03)
 
 
