@@ -18,9 +18,11 @@ use opentelemetry_otlp::WithExportConfig;
 use opentelemetry_otlp::WithTonicConfig;
 use opentelemetry_sdk::metrics::SdkMeterProvider;
 use opentelemetry_sdk::propagation::{BaggagePropagator, TraceContextPropagator};
-use opentelemetry_sdk::trace::{RandomIdGenerator, SdkTracerProvider};
+use opentelemetry_sdk::trace::{RandomIdGenerator, Sampler, SdkTracerProvider};
 use opentelemetry_sdk::Resource;
-use sysinfo::{get_current_pid, ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{
+    get_current_pid, MemoryRefreshKind, Pid, ProcessRefreshKind, ProcessesToUpdate, System,
+};
 use tokio::task::JoinHandle;
 use tokio::time;
 use tonic::transport::ClientTlsConfig;
@@ -33,7 +35,6 @@ const DEFAULT_OTEL_APPLICATION_NAME: &str = "dali";
 pub enum OpenTelemetryInitError {
     TraceExporter(String),
     MetricExporter(String),
-    ProcessId(String),
 }
 
 impl fmt::Display for OpenTelemetryInitError {
@@ -50,9 +51,6 @@ impl fmt::Display for OpenTelemetryInitError {
                     f,
                     "failed to initialize the OpenTelemetry metric exporter: {error}"
                 )
-            }
-            Self::ProcessId(error) => {
-                write!(f, "failed to initialize process memory metrics: {error}")
             }
         }
     }
@@ -101,10 +99,15 @@ pub async fn init_opentelemetry(
         .unwrap_or(DEFAULT_OTEL_APPLICATION_NAME.to_owned());
     let resource = build_resource(otel_application_name);
 
+    // Build every fallible piece before installing anything globally, so a failure leaves
+    // OpenTelemetry fully disabled instead of half-installed.
+    let span_exporter = build_span_exporter(endpoint.clone())?;
+    let metric_exporter = build_metric_exporter(endpoint)?;
+
     install_propagators();
-    let tracer_provider = init_global_tracer_provider(endpoint.clone(), resource.clone())?;
-    let meter_provider = init_global_meter_provider(endpoint, resource)?;
-    let memory_task = schedule_process_memory_metrics(&meter_provider)?;
+    let tracer_provider = init_global_tracer_provider(span_exporter, resource.clone());
+    let meter_provider = init_global_meter_provider(metric_exporter, resource);
+    let memory_task = schedule_memory_metrics(&meter_provider);
 
     Ok(Some(OpenTelemetryRuntime {
         tracer_provider,
@@ -113,36 +116,23 @@ pub async fn init_opentelemetry(
     }))
 }
 
-fn init_global_tracer_provider(
+fn build_span_exporter(
     otel_collector_endpoint: String,
-    resource: Resource,
-) -> Result<SdkTracerProvider, OpenTelemetryInitError> {
-    let exporter = opentelemetry_otlp::SpanExporter::builder()
+) -> Result<opentelemetry_otlp::SpanExporter, OpenTelemetryInitError> {
+    opentelemetry_otlp::SpanExporter::builder()
         .with_tonic()
         .with_protocol(opentelemetry_otlp::Protocol::Grpc)
         .with_endpoint(otel_collector_endpoint)
         .with_tls_config(ClientTlsConfig::new().with_native_roots())
         .with_timeout(Duration::from_secs(3))
         .build()
-        .map_err(|error| OpenTelemetryInitError::TraceExporter(error.to_string()))?;
-
-    let tracer_provider = SdkTracerProvider::builder()
-        .with_batch_exporter(exporter)
-        .with_id_generator(RandomIdGenerator::default())
-        .with_max_events_per_span(64)
-        .with_max_attributes_per_span(16)
-        .with_resource(resource)
-        .build();
-
-    global::set_tracer_provider(tracer_provider.clone());
-    Ok(tracer_provider)
+        .map_err(|error| OpenTelemetryInitError::TraceExporter(error.to_string()))
 }
 
-fn init_global_meter_provider(
+fn build_metric_exporter(
     otel_collector_endpoint: String,
-    resource: Resource,
-) -> Result<SdkMeterProvider, OpenTelemetryInitError> {
-    let exporter = opentelemetry_otlp::MetricExporter::builder()
+) -> Result<opentelemetry_otlp::MetricExporter, OpenTelemetryInitError> {
+    opentelemetry_otlp::MetricExporter::builder()
         .with_tonic()
         .with_temporality(opentelemetry_sdk::metrics::Temporality::Delta)
         .with_protocol(opentelemetry_otlp::Protocol::Grpc)
@@ -150,8 +140,36 @@ fn init_global_meter_provider(
         .with_tls_config(ClientTlsConfig::new().with_native_roots())
         .with_timeout(Duration::from_secs(3))
         .build()
-        .map_err(|error| OpenTelemetryInitError::MetricExporter(error.to_string()))?;
+        .map_err(|error| OpenTelemetryInitError::MetricExporter(error.to_string()))
+}
 
+/// Follows the caller's sampling decision when a request carries a `traceparent`, and samples
+/// every trace that starts in Dali.
+fn sampler() -> Sampler {
+    Sampler::ParentBased(Box::new(Sampler::AlwaysOn))
+}
+
+fn init_global_tracer_provider(
+    exporter: opentelemetry_otlp::SpanExporter,
+    resource: Resource,
+) -> SdkTracerProvider {
+    let tracer_provider = SdkTracerProvider::builder()
+        .with_batch_exporter(exporter)
+        .with_sampler(sampler())
+        .with_id_generator(RandomIdGenerator::default())
+        .with_max_events_per_span(64)
+        .with_max_attributes_per_span(16)
+        .with_resource(resource)
+        .build();
+
+    global::set_tracer_provider(tracer_provider.clone());
+    tracer_provider
+}
+
+fn init_global_meter_provider(
+    exporter: opentelemetry_otlp::MetricExporter,
+    resource: Resource,
+) -> SdkMeterProvider {
     let metrics_reader = opentelemetry_sdk::metrics::PeriodicReader::builder(exporter).build();
 
     let provider = opentelemetry_sdk::metrics::SdkMeterProvider::builder()
@@ -162,7 +180,7 @@ fn init_global_meter_provider(
     global::set_meter_provider(provider.clone());
 
     init_http_server_request_duration_metric();
-    Ok(provider)
+    provider
 }
 
 static HTTP_SERVER_REQUEST_DURATION: OnceLock<Histogram<f64>> = OnceLock::new();
@@ -399,32 +417,55 @@ fn record_http_server_request_duration(
     histogram.record(duration_seconds, &attributes);
 }
 
-fn schedule_process_memory_metrics(
-    meter_provider: &SdkMeterProvider,
-) -> Result<JoinHandle<()>, OpenTelemetryInitError> {
-    let pid =
-        get_current_pid().map_err(|error| OpenTelemetryInitError::ProcessId(error.to_owned()))?;
-    let meter = meter_provider.meter(OTEL_INSTRUMENTATION_SCOPE_NAME);
-    let memory_gauge = meter
+fn schedule_memory_metrics(meter_provider: &SdkMeterProvider) -> JoinHandle<()> {
+    let pid = get_current_pid()
+        .inspect_err(|pid_error| {
+            warn!("failed to determine the Dali process id, process.memory.usage won't be recorded: {pid_error}");
+        })
+        .ok();
+
+    let process_memory_gauge = meter_provider
+        .meter(OTEL_INSTRUMENTATION_SCOPE_NAME)
         .u64_gauge("process.memory.usage")
         .with_unit("By")
         .with_description("The amount of physical memory in use by the Dali process.")
         .build();
 
-    Ok(tokio::spawn(async move {
+    let legacy_meter = meter_provider.meter("Dali - Memory Meter");
+    let used_memory_gauge = legacy_meter
+        .u64_gauge("dali_used_memory_mb")
+        .with_description("Used memory in megabytes (MB)")
+        .build();
+    let free_memory_gauge = legacy_meter
+        .u64_gauge("dali_free_memory_mb")
+        .with_description("Free memory in megabytes (MB)")
+        .build();
+
+    tokio::spawn(async move {
         let mut system = System::new();
         let mut interval = time::interval(Duration::from_secs(30));
 
         loop {
             interval.tick().await;
-            if let Some(memory) = process_memory_bytes(&mut system, pid) {
-                memory_gauge.record(memory, &[]);
+
+            if let Some(memory) = pid.and_then(|pid| process_memory_bytes(&mut system, pid)) {
+                process_memory_gauge.record(memory, &[]);
             }
+
+            system.refresh_memory_specifics(MemoryRefreshKind::nothing().with_ram());
+            free_memory_gauge.record(
+                system.free_memory() / 1_000_000,
+                &[KeyValue::new("type", "free")],
+            );
+            used_memory_gauge.record(
+                system.used_memory() / 1_000_000,
+                &[KeyValue::new("type", "used")],
+            );
         }
-    }))
+    })
 }
 
-fn process_memory_bytes(system: &mut System, pid: sysinfo::Pid) -> Option<u64> {
+fn process_memory_bytes(system: &mut System, pid: Pid) -> Option<u64> {
     system.refresh_processes_specifics(
         ProcessesToUpdate::Some(&[pid]),
         false,
@@ -501,6 +542,52 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_dali_process_memory() {
+        let pid = get_current_pid().expect("current pid should be available");
+        let mut system = System::new();
+        // Hold a known amount of touched memory so the resident size can't be trivially small.
+        let ballast = vec![1u8; 32 * 1024 * 1024];
+
+        let memory = process_memory_bytes(&mut system, pid).expect("process memory is readable");
+
+        assert!(
+            memory >= ballast.len() as u64,
+            "resident memory was {memory} bytes"
+        );
+        assert!(
+            memory < System::new_all().total_memory(),
+            "process memory must be below the host total"
+        );
+    }
+
+    #[test]
+    fn sampler_follows_the_parent_decision() {
+        use opentelemetry::trace::Span as _;
+
+        let provider = SdkTracerProvider::builder().with_sampler(sampler()).build();
+        let tracer = provider.tracer("test");
+        let remote_parent = |flags| {
+            Context::new().with_remote_span_context(SpanContext::new(
+                TraceId::from_hex(TRACE_ID).unwrap(),
+                SpanId::from_hex(SPAN_ID).unwrap(),
+                flags,
+                true,
+                TraceState::default(),
+            ))
+        };
+        let is_sampled = |parent: &Context| {
+            tracer
+                .start_with_context("child", parent)
+                .span_context()
+                .is_sampled()
+        };
+
+        assert!(is_sampled(&remote_parent(TraceFlags::SAMPLED)));
+        assert!(!is_sampled(&remote_parent(TraceFlags::default())));
+        assert!(is_sampled(&Context::new()), "root spans are always sampled");
+    }
+
+    #[test]
     #[cfg(feature = "reqwest")]
     fn does_not_forward_incoming_baggage_to_outbound_requests() {
         use opentelemetry::baggage::BaggageExt;
@@ -525,13 +612,5 @@ mod tests {
 
         assert!(outgoing.contains_key("traceparent"));
         assert!(!outgoing.contains_key("baggage"));
-    }
-
-    #[test]
-    fn reads_current_process_memory() {
-        let pid = get_current_pid().expect("current pid should be available");
-        let mut system = System::new();
-
-        assert!(process_memory_bytes(&mut system, pid).is_some());
     }
 }

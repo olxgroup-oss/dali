@@ -1,5 +1,7 @@
 // (c) Copyright 2019-2026 OLX
+use std::cell::RefCell;
 use std::env;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use std::time::SystemTime;
@@ -11,6 +13,9 @@ use axum::response::IntoResponse;
 use axum::{routing::get, Router};
 use image_provider::{create_image_provider, ImageProvider};
 use libvips::VipsApp;
+#[cfg(feature = "opentelemetry")]
+use log::error;
+use log::warn;
 use moka::future::Cache;
 use tokio::sync::watch;
 
@@ -25,6 +30,8 @@ mod image_processor;
 mod image_provider;
 mod routes;
 
+const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(20);
+
 #[tokio::main]
 async fn main() {
     let config = Configuration::new().expect("Failed to load application configuration.");
@@ -32,29 +39,55 @@ async fn main() {
     println!(r#"{{"configuration": {}}}"#, config);
 
     #[cfg(feature = "opentelemetry")]
-    let otel_runtime = commons::open_telemetry::init_opentelemetry(&config)
-        .await
-        .expect("Failed to initialize OpenTelemetry");
+    let otel_runtime = match commons::open_telemetry::init_opentelemetry(&config).await {
+        Ok(otel_runtime) => otel_runtime,
+        Err(init_error) => {
+            error!("{init_error}. OpenTelemetry won't be enabled.");
+            None
+        }
+    };
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let signal_shutdown_tx = shutdown_tx.clone();
     tokio::spawn(async move {
         shutdown_signal().await;
         let _ = signal_shutdown_tx.send(true);
+        let second_signal = shutdown_signal().await;
+        warn!("received a second shutdown signal, exiting immediately");
+        std::process::exit(second_signal.exit_code());
     });
 
-    let mut main_server = Box::pin(start_main_server(&config, shutdown_rx.clone()));
-    let mut management_server = Box::pin(start_management_server(&config, shutdown_rx));
+    // Holds the first error either server returns, so it isn't lost if the grace period expires
+    // and the server futures are dropped before both have finished.
+    let first_server_error = RefCell::new(None);
+    let grace_period_rx = shutdown_rx.clone();
+    let main_server = start_main_server(&config, shutdown_rx.clone());
+    let management_server = start_management_server(&config, shutdown_rx);
 
-    let server_result = tokio::select! {
-        result = &mut main_server => {
-            let _ = shutdown_tx.send(true);
-            result.and(management_server.await)
+    let servers = async {
+        tokio::join!(
+            run_server(main_server, &shutdown_tx, &first_server_error),
+            run_server(management_server, &shutdown_tx, &first_server_error),
+        );
+    };
+    let grace_period_expired = async {
+        wait_for_shutdown(grace_period_rx).await;
+        tokio::time::sleep(SHUTDOWN_GRACE_PERIOD).await;
+    };
+
+    tokio::select! {
+        () = servers => {}
+        () = grace_period_expired => {
+            warn!(
+                "open connections did not finish within {}s of the shutdown signal; \
+                 no longer waiting for them, flushing telemetry and exiting",
+                SHUTDOWN_GRACE_PERIOD.as_secs()
+            );
         }
-        result = &mut management_server => {
-            let _ = shutdown_tx.send(true);
-            result.and(main_server.await)
-        }
+    }
+    let server_result = match first_server_error.into_inner() {
+        Some(server_error) => Err(server_error),
+        None => Ok(()),
     };
 
     #[cfg(feature = "opentelemetry")]
@@ -235,7 +268,36 @@ async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
     }
 }
 
-async fn shutdown_signal() {
+/// Runs one HTTP server to completion. When it stops, for any reason, the other server is told
+/// to shut down too, and the first error from either server is recorded.
+async fn run_server(
+    server: impl Future<Output = std::io::Result<()>>,
+    shutdown_tx: &watch::Sender<bool>,
+    first_server_error: &RefCell<Option<std::io::Error>>,
+) {
+    if let Err(server_error) = server.await {
+        first_server_error.borrow_mut().get_or_insert(server_error);
+    }
+    let _ = shutdown_tx.send(true);
+}
+
+#[derive(Clone, Copy)]
+enum ShutdownSignal {
+    Interrupt,
+    Terminate,
+}
+
+impl ShutdownSignal {
+    /// The conventional exit code for a process killed by this signal: 128 + signal number.
+    fn exit_code(self) -> i32 {
+        match self {
+            Self::Interrupt => 128 + 2,  // SIGINT
+            Self::Terminate => 128 + 15, // SIGTERM
+        }
+    }
+}
+
+async fn shutdown_signal() -> ShutdownSignal {
     let ctrl_c = async {
         tokio::signal::ctrl_c()
             .await
@@ -254,7 +316,7 @@ async fn shutdown_signal() {
     let terminate = std::future::pending::<()>();
 
     tokio::select! {
-        () = ctrl_c => {},
-        () = terminate => {},
+        () = ctrl_c => ShutdownSignal::Interrupt,
+        () = terminate => ShutdownSignal::Terminate,
     }
 }

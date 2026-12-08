@@ -19,6 +19,7 @@ pub mod s3 {
     use crate::commons::open_telemetry;
     use crate::image_provider::ImageResponse;
     use crate::image_provider::{
+        initial_buffer_capacity,
         ImageProcessingError::{
             self, ClientReturnedErrorStatusCode, FileSizeExceeded, ImageDownloadFailed,
             ImageDownloadTimedOut, InvalidResourceUriProvided,
@@ -133,8 +134,19 @@ pub mod s3 {
                     })
                     .collect(),
             };
-            let response_length = result.content_length().unwrap_or(0).max(0) as usize;
-            let mut binary_payload: Vec<u8> = Vec::with_capacity(response_length);
+            let capacity = initial_buffer_capacity(
+                result
+                    .content_length()
+                    .and_then(|length| u64::try_from(length).ok()),
+                config.max_file_size,
+            )
+            .inspect_err(|_| {
+                error!(
+                    "the file '{}' declares a size above the maximum allowed size of {:?} bytes",
+                    resource, config.max_file_size
+                );
+            })?;
+            let mut binary_payload: Vec<u8> = Vec::with_capacity(capacity);
             let mut total_bytes = 0;
             while let Some(bytes) = result.body.try_next().await.map_err(|e| {
                 error!(

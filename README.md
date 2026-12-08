@@ -30,7 +30,7 @@ All configuration should be provided through either a json config file or enviro
 | `s3_secret`                         | String                                | Only applicable when running Dali with the `s3` feature which implies that the images that have to be processed are stored in an S3 bucket. The secret of an AWS IAM user configured for programatic access to download the images from S3.                                                                                                              | N (only in S3 mode)        | -                                                                                       | if not provided together with the `s3_key`, the S3 client tries to instantiate the S3 client based on the enviroment variables                    |
 | `s3_endpoint`                       | String                                | Only applicable when running Dali with the `s3` feature which implies that the images that have to be processed are stored in an S3 bucket. This configuration property is only needed for the local dev environment where MinIO is used to emulate S3.                                                                                                  | N (only in S3 mode)        | -                                                                                       | it's only needed when wanting to use MinIO for the local development environment. has to be ommited when using Dali in production with the real S3 |
 | `s3_bucket`                         | String                                | Only applicable when running Dali with the `s3` feature which implies that the images that have to be processed are stored in an S3 bucket. The name of the S3 bucket from where Dali will download the images that need processing.                                                                                                                     | Y (only in S3 mode)        | -                                                                                       | if not provided Dali panics while trying to instantiate the S3 client                                                                             |
-| `max_file_size`                     | integer                               | Maximum allowed size for the file to be processed. If the file size exceeds this limit, the download will be aborted.                                                                                                                                                                                                                                    | N                          | -                                                                                       | if not provided, Dali will not check the file size                                                                                                |
+| `max_file_size`                     | integer                               | Maximum allowed size for the file to be processed. If the file size exceeds this limit, the download will be aborted. A file whose declared size (`Content-Length`) is already above the limit is rejected before its download starts.                                                                                                                 | N                          | -                                                                                       | if not provided, Dali will not check the file size                                                                                                |
 | `otel_collector_endpoint`           | String                                | OTLP/gRPC collector endpoint. OpenTelemetry is disabled when omitted.                                                                                                                                                                                                                                                                                    | N                          | -                                                                                       | Requires a build with the `opentelemetry` feature.                                                                                                |
 | `otel_application_name`             | String                                | OpenTelemetry `service.name`.                                                                                                                                                                                                                                                                                                                            | N                          | -                                                                                       | Defaults to `dali`.                                                                                                                               |
 
@@ -55,15 +55,33 @@ To build and run the application, run the following command:
 
 ``` cargo run ```
 
-To run with OpenTelemetry tracing and metrics:
+To run with OpenTelemetry tracing and metrics, build with the `opentelemetry`
+feature and set `otel_collector_endpoint`:
 
 ```bash
-cargo run --features opentelemetry
+OTEL_COLLECTOR_ENDPOINT=https://otel-collector:4317 cargo run --features opentelemetry
 ```
+
+If the exporters can't be set up (for example, the endpoint is not a valid URI),
+Dali logs the error and keeps serving requests without telemetry.
 
 The instrumented build extracts W3C Trace Context and Baggage from incoming
 requests, propagates only W3C Trace Context (never Baggage) to outbound HTTP
-image requests, and flushes telemetry during graceful shutdown.
+image requests, and flushes telemetry during graceful shutdown. Sampling follows
+the caller: a request whose `traceparent` is marked as not sampled is not traced,
+and requests without a `traceparent` are always traced.
+
+Every 30 seconds it also records `process.memory.usage`: the resident memory of
+the Dali process itself, in bytes (scope `dali`). The older `dali_used_memory_mb`
+and `dali_free_memory_mb` gauges (scope `Dali - Memory Meter`) are still recorded
+for backward compatibility, but they report the whole host's used and free RAM in
+MB, not Dali's. Prefer `process.memory.usage` for anything about Dali itself.
+
+On `SIGTERM` or Ctrl-C, Dali stops accepting new connections and gives open
+ones up to 20 seconds to finish, then flushes telemetry (when enabled) and exits. A second
+signal exits immediately, with code 143 for `SIGTERM` or 130 for Ctrl-C. In
+Kubernetes, keep `terminationGracePeriodSeconds` above 20 (the default of 30
+works) so the telemetry flush runs before the pod is killed.
 
 _Note: if you're building the application on a `linux musl` system, you'll need to set this env variable: `RUSTFLAGS='-C target-feature=-crt-static'`_
 _if it fails to compile because of the linker, try to add the result of `pkg-config --libs vips` to `RUSTFLAGS=` env variable`_

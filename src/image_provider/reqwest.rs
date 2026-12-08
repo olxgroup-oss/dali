@@ -21,7 +21,7 @@ pub mod client {
         ClientReturnedErrorStatusCode, FileSizeExceeded, ImageDownloadFailed,
         ImageDownloadTimedOut, InvalidResourceUriProvided,
     };
-    use crate::image_provider::{ImageProvider, ImageResponse};
+    use crate::image_provider::{initial_buffer_capacity, ImageProvider, ImageResponse};
     use crate::routes::image::ImageProcessingError;
 
     pub struct ReqwestImageProvider {
@@ -125,10 +125,19 @@ pub mod client {
                     })
                     .collect();
                 if status.is_success() {
-                    let response_length = response.content_length().unwrap_or(0);
+                    let capacity = initial_buffer_capacity(
+                        response.content_length(),
+                        config.max_file_size,
+                    )
+                    .inspect_err(|_| {
+                        error!(
+                            "the image '{}' declares a size above the maximum allowed size of {:?} bytes",
+                            resource, config.max_file_size
+                        );
+                    })?;
                     let mut stream = response.bytes_stream();
                     let mut total_bytes = 0;
-                    let mut binary_payload: Vec<u8> = Vec::with_capacity(response_length as usize);
+                    let mut binary_payload: Vec<u8> = Vec::with_capacity(capacity);
                     while let Some(bytes) = stream.try_next().await.map_err(|e| {
                         error!(
                             "failed to read the binary payload of the image '{}'. error: {}",
