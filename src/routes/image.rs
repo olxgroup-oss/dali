@@ -76,6 +76,80 @@ pub enum ImageProcessingError {
     FileSizeExceeded(u32),
 }
 
+impl ImageProcessingError {
+    #[cfg(any(feature = "opentelemetry", test))]
+    pub(crate) fn otel_error_type(&self) -> String {
+        match self {
+            Self::InvalidResourceUriProvided(_) => "invalid_resource_uri".to_owned(),
+            Self::ImageDownloadTimedOut => "timeout".to_owned(),
+            Self::ClientReturnedErrorStatusCode(status, _) => status.to_string(),
+            Self::ImageDownloadFailed => "image_download_failed".to_owned(),
+            Self::ProcessingWorkerJoinError => "processing_worker_join_error".to_owned(),
+            Self::LibvipsProcessingFailed(_) => "libvips_processing_failed".to_owned(),
+            Self::FileSizeExceeded(_) => "file_size_exceeded".to_owned(),
+        }
+    }
+
+    /// A span status description that never includes the resource URI, object key or any
+    /// other request-derived data (signed URLs carry credentials in their query string).
+    #[cfg(any(feature = "opentelemetry", test))]
+    pub(crate) fn otel_status_description(&self) -> String {
+        match self {
+            Self::InvalidResourceUriProvided(_) => {
+                "the provided resource uri is not valid".to_owned()
+            }
+            Self::ImageDownloadTimedOut => "the download of the image timed out".to_owned(),
+            Self::ClientReturnedErrorStatusCode(status, _) => {
+                format!("received error response {status} while attempting to download the image")
+            }
+            Self::ImageDownloadFailed => "the download of the image has failed".to_owned(),
+            Self::ProcessingWorkerJoinError => {
+                "failed to join the thread that was doing the processing".to_owned()
+            }
+            Self::LibvipsProcessingFailed(_) => {
+                "the image processing with libvips has failed".to_owned()
+            }
+            Self::FileSizeExceeded(_) => "the image exceeds the allowed size".to_owned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::ImageProcessingError;
+
+    const SIGNED_URI: &str = "https://example.com/image?signature=secret";
+
+    #[test]
+    fn otel_error_type_does_not_include_resource_uri() {
+        let error = ImageProcessingError::ClientReturnedErrorStatusCode(403, SIGNED_URI.to_owned());
+
+        assert_eq!(error.otel_error_type(), "403");
+    }
+
+    #[test]
+    fn otel_status_description_does_not_include_resource_uri() {
+        let errors = [
+            ImageProcessingError::ClientReturnedErrorStatusCode(403, SIGNED_URI.to_owned()),
+            ImageProcessingError::InvalidResourceUriProvided(SIGNED_URI.to_owned()),
+        ];
+
+        for error in errors {
+            let description = error.otel_status_description();
+            assert!(
+                !description.contains("example.com") && !description.contains("signature"),
+                "status description leaks the resource uri: {description}"
+            );
+        }
+
+        assert_eq!(
+            ImageProcessingError::ClientReturnedErrorStatusCode(403, SIGNED_URI.to_owned())
+                .otel_status_description(),
+            "received error response 403 while attempting to download the image"
+        );
+    }
+}
+
 impl IntoResponse for ImageProcessingError {
     fn into_response(self) -> axum::response::Response {
         error!(
